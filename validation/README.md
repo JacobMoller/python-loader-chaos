@@ -73,6 +73,24 @@ docker compose -f docker-compose.standalone.yaml exec db psql -U postgres -d gro
 
 ## 5. Compare with the pipeline
 
+### With validate_dump (e2e_benchmark branch)
+
+Every run also saves the `ground_truth` database as `ground_truth_<folder>.dump` in the folder you
+ran it from (choose another path with `--dump`). It's the same `pg_dump` format `e2e_benchmark.py`
+saves as `db.dump` for each run, so `tools/validate_dump.py` can compare the two:
+
+```bash
+python tools/validate_dump.py ground_truth_keyframes_100.dump bench_results/<label>_<time>/run_01/db.dump
+```
+
+The ground truth goes first, as the expected dump. Run the benchmark with
+`--folder /app/medias/keyframes_100` so both dumps have the same image paths. validate_dump already
+allows for face names and captions differing; it compares the faces as groups of images and only
+checks that each image has a caption. It also compares the total number of taggings, so leave out
+`--skip` here unless the pipeline skipped the same steps.
+
+### With diff
+
 The pipeline writes to the `loader-testing` database in the same container. Export both, then
 diff them:
 

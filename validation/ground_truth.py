@@ -25,6 +25,10 @@ Usage (from the repository root, with the database running:
     python validation/ground_truth.py medias/jmf
     python validation/ground_truth.py medias/jmf --skip captioning
     python validation/ground_truth.py medias/jmf --build      # after changing a plugin's requirements
+
+The database is also saved as a pg_dump file (ground_truth_<folder>.dump by
+default), the same format e2e_benchmark.py saves as db.dump, so a pipeline run
+can be checked with: python tools/validate_dump.py ground_truth_<folder>.dump <run>/db.dump
 """
 import argparse
 import json
@@ -214,6 +218,15 @@ def write_ground_truth(dsn: str, all_taggings: dict, uri_of):
     conn.close()
 
 
+def dump_database(name: str, path: Path):
+    """Save the database with pg_dump -Fc, run inside the db container like e2e_benchmark.py's dump_db."""
+    with open(path, "wb") as f:
+        result = subprocess.run(COMPOSE + ["exec", "-T", "db", "pg_dump", "-U", "postgres", "-d", name, "-Fc"],
+                                stdout=f, stderr=subprocess.PIPE)
+    if result.returncode != 0:
+        raise RuntimeError(f"pg_dump failed: {result.stderr.decode(errors='replace').strip()}")
+
+
 def print_summary(dsn: str):
     conn = psycopg2.connect(dsn)
     with conn.cursor() as cur:
@@ -246,6 +259,9 @@ def main():
     parser.add_argument("--skip", nargs="+", default=[], choices=STEPS, metavar="STEP",
                         help=f"steps to leave out, e.g. --skip captioning ({', '.join(STEPS)}); "
                              "skipping the classifier also skips faces, which only run on images it flagged")
+    parser.add_argument("--dump", type=Path,
+                        help="where to save the database as a pg_dump file, for tools/validate_dump.py "
+                             "(default: ground_truth_<folder>.dump in the current folder)")
     parser.add_argument("--build", action="store_true",
                         help="rebuild the plugin images first (only needed when a plugin's dependencies change; "
                              "the plugin code itself is always taken from the repository)")
@@ -296,6 +312,10 @@ def main():
     reset_database(args.db, db_name)
     write_ground_truth(args.db, all_taggings, uri_of)
     print_summary(args.db)
+
+    dump_path = args.dump or Path(f"ground_truth_{media_dir.name}.dump")
+    dump_database(db_name, dump_path)
+    print(f"\nSaved the database as {dump_path}")
 
     if errors:
         print(f"\n{len(errors)} image(s) failed in a plugin and have no taggings from it:")
