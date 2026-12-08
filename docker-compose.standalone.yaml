@@ -8,7 +8,9 @@ services:
       - POSTGRES_USER=postgres
       - POSTGRES_PASSWORD=root
     ports:
-      - "5432:5432"
+      # 5433 on the host: a Postgres installed on the Mac already listens on localhost:5432.
+      # Containers still reach this database as db:5432.
+      - "5433:5432"
     volumes:
       - db:/var/lib/postgresql/data
       - ./ddl.sql:/docker-entrypoint-initdb.d/create_tables.sql

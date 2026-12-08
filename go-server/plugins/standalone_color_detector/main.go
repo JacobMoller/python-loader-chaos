@@ -4,11 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"image"
-	_ "image/jpeg" // registers the JPEG decoder for image.Decode
-	_ "image/png"  // registers the PNG decoder for image.Decode
 	"log"
-	"math"
 	"os"
 	"time"
 
@@ -31,14 +27,20 @@ const (
 
 var prod *rmq.Producer
 var downloader md.MediaDownloaderClient
-var tagSet string = "Colors"
-
 var defaultTagTypeId int64 = 1
 
 // Tag type of tagSet... looked up once at startup
 var tagTypeId int64
 
 func main() {
+	// Validation mode: `standalone_color_detector classify FILE...` runs only the
+	// domain code (extractColor) and prints one JSON line per file, without
+	// RabbitMQ or gRPC. Used by validation/ground_truth.py.
+	if len(os.Args) > 1 && os.Args[1] == "classify" {
+		classifyFiles(os.Args[2:])
+		return
+	}
+
 	prod = rmq.ProducerConnexionInit()
 	defer prod.ConnexionEnd()
 	log.Println("producer created")
@@ -169,55 +171,16 @@ func releaseMedia(mediaURI string) {
 	}
 }
 
-// Domain specific code
-func extractColor(mediaPath string) (string, error) {
-	file, err := os.Open(mediaPath)
-	if err != nil {
-		return "", fmt.Errorf("could not open image %q: %w", mediaPath, err)
-	}
-	defer file.Close()
-
-	img, _, err := image.Decode(file)
-	if err != nil {
-		return "", fmt.Errorf("could not decode image %q: %w", mediaPath, err)
-	}
-
-	var totalSaturation float64
-	var pixelCount int
-
-	bounds := img.Bounds()
-
-	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
-		for x := bounds.Min.X; x < bounds.Max.X; x++ {
-			ir, ig, ib, _ := img.At(x, y).RGBA()
-
-			r := float64(ir) / 65535
-			g := float64(ig) / 65535
-			b := float64(ib) / 65535
-
-			max := math.Max(r, math.Max(g, b))
-			min := math.Min(r, math.Min(g, b))
-
-			if max > 0 {
-				// Add normalized saturation to totalSaturation
-				totalSaturation += (max - min) / max
-			}
-			pixelCount++
-
+func classifyFiles(paths []string) {
+	out := json.NewEncoder(os.Stdout)
+	for _, path := range paths {
+		color, err := extractColor(path)
+		result := map[string]string{"path": path, "tagset": tagSet, "value": color}
+		if err != nil {
+			result = map[string]string{"path": path, "error": err.Error()}
+		}
+		if err := out.Encode(result); err != nil {
+			log.Fatalf("Failed to write result: %v", err)
 		}
 	}
-
-	if pixelCount == 0 {
-		return "", fmt.Errorf("image has no pixels")
-	}
-
-	averageSaturation := totalSaturation / float64(pixelCount)
-
-	color := "Color"
-
-	if averageSaturation < 0.05 {
-		color = "Black&White"
-	}
-
-	return color, nil
 }

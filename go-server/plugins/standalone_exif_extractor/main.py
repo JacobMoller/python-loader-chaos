@@ -8,8 +8,7 @@ import dataloader_pb2_grpc
 import media_downloader_client
 import rabbitMQ_standalone
 
-from exif import Image
-from datetime import datetime
+import domain
 
 logging.basicConfig(
     level=logging.INFO,
@@ -44,59 +43,16 @@ def get_tag_type_id(stub, tagset_name):
 
 
 def process_exif(media_id, media_path):
-    try:
-        with open(media_path, "rb") as f:
-            image = Image(f.read())
-    except Exception as e:
-        logger.error("Error reading image ID=%s: %s", media_id, e)
-        return
-
-    if not image.has_exif:
-        return
-
-    if "datetime" in image.list_all():
-        try:
-            exif_datetime = image.datetime
-            exif_datetime = datetime.strptime(
-                exif_datetime, "%Y:%m:%d %H:%M:%S"
-            ).strftime("%Y-%m-%d %H:%M:%S")
-
-            tag_type_id = get_tag_type_id(grpc_stub, "Timestamp UTC")
-            if tag_type_id is not None:
-                rabbitMQ_standalone.publish(
-                    f"tagging.not_added.{tag_type_id}.Timestamp UTC",
-                    json.dumps({"taggingValue": exif_datetime, "mediaID": media_id}),
-                )
-                logger.info("Published EXIF datetime: %s for ID=%s", exif_datetime, media_id)
-            else:
-                logger.warning("Skipping datetime for ID=%s: tagset 'Timestamp UTC' not found", media_id)
-        except Exception as e:
-            logger.warning("Failed to parse EXIF datetime for ID=%s: %s", media_id, e)
-
-    all_tags = image.list_all()
-    if all(t in all_tags for t in ["gps_latitude", "gps_longitude", "gps_latitude_ref", "gps_longitude_ref"]):
-        try:
-            def dms_to_float(dms, ref):
-                deg, min_, sec = dms
-                value = deg + min_ / 60 + sec / 3600
-                if ref in ["S", "W"]:
-                    value = -value
-                return value
-
-            gps_lat = dms_to_float(image.gps_latitude, image.gps_latitude_ref)
-            gps_lon = dms_to_float(image.gps_longitude, image.gps_longitude_ref)
-
-            tag_type_id = get_tag_type_id(grpc_stub, "Location")
-            if tag_type_id is not None:
-                rabbitMQ_standalone.publish(
-                    f"tagging.not_added.{tag_type_id}.Location",
-                    json.dumps({"taggingValue": f"{gps_lat} {gps_lon}", "mediaID": media_id}),
-                )
-                logger.info("Published GPS: %s, %s for ID=%s", gps_lat, gps_lon, media_id)
-            else:
-                logger.warning("Skipping GPS for ID=%s: tagset 'Location' not found", media_id)
-        except Exception as e:
-            logger.warning("Failed to parse GPS for ID=%s: %s", media_id, e)
+    for tagset, value in domain.read_exif(media_path).items():
+        tag_type_id = get_tag_type_id(grpc_stub, tagset)
+        if tag_type_id is None:
+            logger.warning("Skipping %s for ID=%s: tagset '%s' not found", tagset, media_id, tagset)
+            continue
+        rabbitMQ_standalone.publish(
+            f"tagging.not_added.{tag_type_id}.{tagset}",
+            json.dumps({"taggingValue": value, "mediaID": media_id}),
+        )
+        logger.info("Published %s: %s for ID=%s", tagset, value, media_id)
 
 
 def handle_media(body: bytes, routing_key: str):
